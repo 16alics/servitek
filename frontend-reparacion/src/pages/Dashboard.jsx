@@ -35,7 +35,7 @@ const [mostrarModalIncidente, setMostrarModalIncidente] = useState(false);
   const [showServicioModal, setShowServicioModal] = useState(false);
   const [qrModalCode, setQrModalCode] = useState(null);
   const [servicioForm, setServicioForm] = useState({
-    marca: '', modelo: '', numero_serie: '', accesorios: '', falla: ''
+    marca: '', modelo: '', numero_serie: '', accesorios: '', falla: '', catalogo_servicio_id: ''
   });
   const [servicioLoading, setServicioLoading] = useState(false);
 const [categoria, setCategoria] = useState("Hardware / Componente Reparado");
@@ -46,6 +46,10 @@ const [enviandoIncidente, setEnviandoIncidente] = useState(false);
     falla_encontrada: '', actividades_realizadas: '', observaciones: ''
   });
   const [diagLoading, setDiagLoading] = useState(false);
+  const [catalogoServicios, setCatalogoServicios] = useState([]);
+const [servicioCatalogoSeleccionado, setServicioCatalogoSeleccionado] = useState(null);
+
+
 // Nuevos estados para las funciones del cliente
 const [selectedServicioModal, setSelectedServicioModal] = useState(null); // Ver detalles de la orden
 const [showPerfilModal, setShowPerfilModal] = useState(false); // Editar perfil
@@ -70,6 +74,8 @@ const [listaFotos, setListaFotos] = useState([]);
       setUserRole(decoded.rol || '');
       setUserEmail(decoded.sub || '');
       
+      fetchCatalogoServicios();
+
       if (decoded.rol === 'admin') {
         fetchAdminData();
       } else if (decoded.rol === 'cliente') {
@@ -84,7 +90,17 @@ const [listaFotos, setListaFotos] = useState([]);
     }
   }, [navigate]);
 
-
+const fetchCatalogoServicios = async () => {
+  try {
+    const token = localStorage.getItem('token');
+    const res = await axios.get(`${API_URL}/servicios/catalogo`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    setCatalogoServicios(res.data || []);
+  } catch (error) {
+    console.error("Error al cargar catálogo de servicios:", error);
+  }
+};
   const handleEnviarIncidente = async (e) => {
     e.preventDefault();
 
@@ -215,6 +231,11 @@ const handleUpdatePerfil = async (e) => {
   setServicioLoading(true);
   setErrorMessage(''); // Limpiamos errores anteriores al intentar de nuevo
 
+  // Buscar el servicio seleccionado en el catálogo (si eligió uno)
+  const itemSeleccionado = catalogoServicios.find(
+    (item) => String(item.id) === String(servicioForm.catalogo_servicio_id)
+  );
+
   try {
    const payload = {
       email: userEmail,
@@ -224,12 +245,15 @@ const handleUpdatePerfil = async (e) => {
         modelo: servicioForm.modelo, 
         numero_serie: servicioForm.numero_serie, 
         accesorios: servicioForm.accesorios 
-      }
+      },
+      catalogo_servicio_id: itemSeleccionado ? itemSeleccionado.id : null,
+      es_express: itemSeleccionado ? Boolean(itemSeleccionado.es_express) : false,
+      costo_estimado: itemSeleccionado ? Number(itemSeleccionado.precio) : 20.0
        };
     
     await axios.post(`${API_URL}/api/servicios/solicitar`, payload);
     setShowServicioModal(false);
-    setServicioForm({ marca: '', modelo: '', numero_serie: '', accesorios: '', falla: '' });
+    setServicioForm({ marca: '', modelo: '', numero_serie: '', accesorios: '', falla: '',catalogo_servicio_id: '' });
     fetchClientData(userEmail); 
 window.location.reload();
   } catch (error) {
@@ -1057,7 +1081,30 @@ const handleReset = async (e) => {
                   />
                 </div>
               </div>
-
+{/* 1. TIPO DE ATENCIÓN / CATÁLOGO */}
+<div className="mb-4">
+  <label className="block text-xs font-bold uppercase tracking-wide text-slate-700 mb-1.5">
+    TIPO DE ATENCIÓN
+  </label>
+  <select
+    value={servicioForm.catalogo_servicio_id}
+    onChange={(e) =>
+      setServicioForm((prev) => ({
+        ...prev,
+        catalogo_servicio_id: e.target.value,
+      }))
+    }
+    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+  >
+    <option value="">🔍 No sé qué tiene / Revisión general (Tarifa base S/. 20.00)</option>
+    {catalogoServicios.map((item) => (
+      <option key={item.id} value={item.id}>
+        {item.es_express ? "⚡ EXPRESS — " : ""}
+        {item.nombre} (S/. {Number(item.precio).toFixed(2)})
+      </option>
+    ))}
+  </select>
+</div>
               <div>
                 <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
                   Descripción de la falla

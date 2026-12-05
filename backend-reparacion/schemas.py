@@ -91,7 +91,7 @@ class EquipoResponse(EquipoBase):
 class ServicioBase(BaseModel):
     descripcion_falla: str
     costo_estimado: Optional[float] = None
-
+    es_express: bool = False
 class ServicioCreate(ServicioBase):
     equipo_id: int
 
@@ -114,10 +114,13 @@ class ServicioDirectoSchema(BaseModel):
     descripcion_falla: str
     tecnico_id: Optional[int] = None
     costo_estimado: Optional[float] = None
+    es_express: bool = False
 class SolicitudServicio(BaseModel):
     email: str
     falla: str
     equipo: EquipoSolicitud  # Usamos EquipoSolicitud en lugar de EquipoCreate
+    es_express: bool = False
+    costo_estimado: Optional[float] = None
 # --- DIAGNOSTICOS ---
 class DiagnosticoBase(BaseModel):
     falla_encontrada: Optional[str] = None

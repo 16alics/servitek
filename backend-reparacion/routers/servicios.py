@@ -65,6 +65,32 @@ def solicitar_servicio_web(payload: schemas.SolicitudServicio, db: Session = Dep
             detail="Has alcanzado el límite de 2 solicitudes web por hoy. Por favor, acérquese al establecimiento para ayudarle con sus pedidos adicionales."
         )
 
+    # 🆕 Resolver catálogo, flag es_express y costo_estimado (sin sumar 20.00 extra si es express)
+    es_express = bool(getattr(payload, "es_express", False))
+    catalogo_id = getattr(payload, "catalogo_servicio_id", None)
+    costo_calculado = getattr(payload, "costo_estimado", None)
+
+    if catalogo_id is not None:
+        item_catalogo = (
+            db.query(models.CatalogoServicio)
+            .filter(
+                models.CatalogoServicio.id == int(catalogo_id),
+                models.CatalogoServicio.activo == True,
+            )
+            .first()
+        )
+        if not item_catalogo:
+            raise HTTPException(status_code=404, detail="Servicio del catálogo no encontrado o inactivo")
+
+        es_express = bool(item_catalogo.es_express)
+        costo_calculado = float(item_catalogo.precio)
+    elif costo_calculado is not None:
+        costo_calculado = float(costo_calculado)
+    else:
+        # Si es express sin catálogo y sin costo enviado, queda en 0.0 (no fuerza 20.0 de revisión)
+        # Si es normal, mantiene tu tarifa base fija de 20.00
+        costo_calculado = 0.0 if es_express else 20.00
+
     try:
         # 1. Registrar el equipo
         nuevo_equipo = models.Equipo(
@@ -78,36 +104,53 @@ def solicitar_servicio_web(payload: schemas.SolicitudServicio, db: Session = Dep
         db.commit()
         db.refresh(nuevo_equipo)
         
-        # 2. Registrar el servicio vinculado al equipo recién creado con los 20.00 de tarifa base
+        # 2. Registrar el servicio vinculado al equipo recién creado
         nuevo_servicio = models.Servicio(
             codigo_servicio=f"OT-{int(datetime.now().timestamp()) % 10000:04d}",
             equipo_id=nuevo_equipo.id,
             descripcion_falla=payload.falla,
             estado="Pendiente",
-            costo_estimado=20.00  # <--- Tarifa base fija de revisión asignada automáticamente
+            es_express=es_express,              # 🆕
+            catalogo_servicio_id=catalogo_id,   # 🆕
+            costo_estimado=costo_calculado      # 🆕
         )
         db.add(nuevo_servicio)
         db.commit()
         db.refresh(nuevo_servicio)
         
         # 3. Registrar el estado inicial en la tabla historial_estados
+        observacion_inicial = (
+            "Cliente registró Servicio Express desde la web (sin precio base; pendiente de validación en recepción para pasar a reparación)."
+            if es_express
+            else "Cliente registró el equipo exitosamente desde la web."
+        )
         historial_inicial = models.HistorialEstado(
             servicio_id=nuevo_servicio.id,
-            estado_anterior=None,  # No hay estado anterior porque el ticket acaba de nacer
+            estado_anterior=None,
             estado_nuevo="Pendiente",
             fecha_cambio=datetime.now(),
-            observaciones="Cliente registró el equipo exitosamente desde la web."
+            observaciones=observacion_inicial     # 🆕
         )
         db.add(historial_inicial)
         db.commit()
         
-        return {"mensaje": "Servicio registrado con éxito", "codigo_servicio": nuevo_servicio.codigo_servicio}
+        return {
+            "mensaje": "Servicio registrado con éxito",
+            "codigo_servicio": nuevo_servicio.codigo_servicio,
+            "es_express": nuevo_servicio.es_express,                # 🆕
+            "catalogo_servicio_id": nuevo_servicio.catalogo_servicio_id,  # 🆕
+            "costo_estimado": nuevo_servicio.costo_estimado          # 🆕
+        }
 
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         print(f"ERROR DETALLADO: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error al registrar: {str(e)}")
-        # ... (resto de tu código para registrar el servicio)   # ... resto de tu código de registro de servicio
+
+
 @router.post("/directo")
 def registrar_servicio_directo(
     payload: schemas.ServicioDirectoSchema, 
@@ -128,6 +171,41 @@ def registrar_servicio_directo(
         
         # 2. Generar código de orden único
         codigo_unico = f"OT-{datetime.now().strftime('%Y%m%d')}-{random.randint(1000, 9999)}"
+
+        # 🆕 2.1 Resolver catálogo, flag es_express y costo_estimado (sin sumar 20.00 extra)
+        es_express = bool(getattr(payload, "es_express", False))
+        catalogo_id = getattr(payload, "catalogo_servicio_id", None)
+        costo_calculado = float(payload.costo_estimado) if payload.costo_estimado is not None else None
+
+        if catalogo_id is not None:
+            item_catalogo = (
+                db.query(models.CatalogoServicio)
+                .filter(
+                    models.CatalogoServicio.id == int(catalogo_id),
+                    models.CatalogoServicio.activo == True,
+                )
+                .first()
+            )
+            if not item_catalogo:
+                raise HTTPException(status_code=404, detail="Servicio del catálogo no encontrado o inactivo")
+
+            es_express = bool(item_catalogo.es_express)
+            costo_calculado = float(item_catalogo.precio)
+        elif costo_calculado is None:
+            # Si es express sin catálogo y no mandaron costo, queda en 0.0 (no fuerza 20.0 de revisión)
+            # Si es normal sin catálogo y no mandaron costo, mantiene tu 20.0 por defecto
+            costo_calculado = 0.0 if es_express else 20.0
+
+        # 🆕 2.2 Definir estado inicial y observación según si es Express o normal
+        if es_express:
+            estado_inicial = models.EstadoServicioEnum.En_reparacion.value  # "En reparación"
+            obs_inicial = (
+                "Servicio Express validado y pasado directamente a reparación por recepción "
+                "(sin precio base ni espera de aprobación)."
+            )
+        else:
+            estado_inicial = "Diagnostico"
+            obs_inicial = "Orden creada/verificada directamente en recepción con técnico asignado."
         
         # 3. Crear el servicio usando un estado válido del Enum de la base de datos
         nuevo_servicio = models.Servicio(
@@ -135,37 +213,45 @@ def registrar_servicio_directo(
             equipo_id=nuevo_equipo.id,
             descripcion_falla=str(payload.descripcion_falla or "Sin descripción"),
             tecnico_id=int(payload.tecnico_id) if payload.tecnico_id else None,
-            costo_estimado=float(payload.costo_estimado or 20.0),
-            estado="Diagnostico"  # 👈 Valor exacto compatible con el Enum de Neon
+            costo_estimado=costo_calculado,
+            es_express=es_express,                  # 🆕
+            catalogo_servicio_id=catalogo_id,       # 🆕
+            estado=estado_inicial                   # 🆕
         )
         db.add(nuevo_servicio)
         db.commit()
         db.refresh(nuevo_servicio)
+
         # 4. Registrar el estado inicial en la tabla historial_estados
         historial_inicial = models.HistorialEstado(
             servicio_id=nuevo_servicio.id,
-            estado_anterior=None,  # No hay estado previo porque se está creando la orden aquí
-            estado_nuevo="Diagnostico",
-            observaciones="Orden creada/verificada directamente en recepción con técnico asignado."
+            estado_anterior=None,
+            estado_nuevo=estado_inicial,          # 🆕
+            observaciones=obs_inicial               # 🆕
         )
         db.add(historial_inicial)
         db.commit()
         
         return {
             "message": "Orden creada con éxito",
-            "codigo_servicio": codigo_unico, # 👈 Clave plana lista para el frontend
+            "codigo_servicio": codigo_unico,
             "servicio": {
                 "id": nuevo_servicio.id,
                 "codigo_servicio": nuevo_servicio.codigo_servicio,
                 "estado": nuevo_servicio.estado,
+                "es_express": nuevo_servicio.es_express,                # 🆕
+                "catalogo_servicio_id": nuevo_servicio.catalogo_servicio_id,  # 🆕
                 "costo_estimado": nuevo_servicio.costo_estimado
             }
         }
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         print(f"Error detallado en servicio directo: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error interno al registrar la orden: {str(e)}")
-# (Mantén el resto de tus endpoints aquí abajo: estadísticas, rastreo, etc.)
+
 @router.get("/estadisticas/admin")
 def get_estadisticas_admin(db: Session = Depends(get_db)):
     servicios = db.query(models.Servicio).all()
@@ -1050,3 +1136,12 @@ def obtener_notificaciones(
     except Exception as e:
         print("ERROR EN NOTIFICACIONES:", str(e))
         raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/catalogo", response_model=list[schemas.CatalogoServicioResponse])
+def listar_catalogo_servicios(db: Session = Depends(get_db)):
+    return (
+        db.query(models.CatalogoServicio)
+        .filter(models.CatalogoServicio.activo == True)
+        .order_by(models.CatalogoServicio.es_express.desc(), models.CatalogoServicio.id.asc())
+        .all()
+    )

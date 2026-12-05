@@ -75,10 +75,13 @@ class Servicio(Base):
     tecnico_id = Column(Integer, ForeignKey("tecnicos.id"), nullable=True)
     descripcion_falla = Column(Text, nullable=False)
     estado = Column(String, default="Pendiente", nullable=False)
-    
+     
     # 👈 ¡Añade estas dos líneas que faltaban en tu modelo!
     costo_estimado = Column(Float, nullable=True)
     costo_final = Column(Float, nullable=True)
+    
+    es_express = Column(Boolean, default=False, nullable=False)
+    catalogo_servicio_id = Column(Integer, ForeignKey("catalogo_servicios.id"), nullable=True)
     
     fecha_ingreso = Column(DateTime, default=datetime.utcnow)
     fecha_salida = Column(DateTime, nullable=True)
@@ -89,6 +92,8 @@ class Servicio(Base):
     diagnostico = relationship("Diagnostico", back_populates="servicio", uselist=False)
     historial = relationship("HistorialEstado", back_populates="servicio")
     repuestos = relationship("ServicioRepuesto", back_populates="servicio")
+    catalogo_servicio = relationship("CatalogoServicio", back_populates="servicios")
+
 class Diagnostico(Base):
     __tablename__ = "diagnosticos"
     id = Column(Integer, primary_key=True, index=True)
@@ -170,3 +175,19 @@ class Incidente(Base):
     fecha_cierre = Column(DateTime(timezone=True), nullable=True)
     calificacion_csat = Column(Integer, nullable=True)
     servicio = relationship("Servicio") 
+    
+    
+class CatalogoServicio(Base):
+    __tablename__ = "catalogo_servicios"
+
+    id = Column(Integer, primary_key=True, index=True)
+    codigo = Column(String(20), unique=True, index=True, nullable=False)
+    nombre = Column(String(120), nullable=False)
+    categoria = Column(String(50), nullable=False)
+    descripcion = Column(Text, nullable=True)
+    precio = Column(Float, default=0.0, nullable=False)
+    es_express = Column(Boolean, default=False, nullable=False)
+    tiempo_estimado = Column(String(40), nullable=True)
+    activo = Column(Boolean, default=True, nullable=False)
+
+    servicios = relationship("Servicio", back_populates="catalogo_servicio")
