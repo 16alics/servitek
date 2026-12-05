@@ -234,3 +234,17 @@ class IncidenteResolver(BaseModel):
     diagnostico_resolucion: Optional[str] = None
     solucion_remota: Optional[bool] = False
     costo_cero: Optional[bool] = True
+
+class CatalogoServicioResponse(BaseModel):
+    id: int
+    codigo: str
+    nombre: str
+    categoria: str
+    descripcion: Optional[str] = None
+    precio: float
+    es_express: bool
+    tiempo_estimado: Optional[str] = None
+    activo: bool
+
+    class Config:
+        from_attributes = True
